@@ -3,7 +3,7 @@ import { store } from '../store'
 // const CONFIG = { MOCK: true, BASE_URL: 'https://api.Mimgv.ai/v1' }
 const CONFIG = {
   MOCK: false,
-  BASE_URL: import.meta.env.VITE_API_URL ?? "http://localhost:8000/v1",
+  BASE_URL: import.meta.env.VITE_API_URL ?? "https://mimgv.onrender.com/v1",
 }
 const PRICE = 0.02
 const sleep = ms => new Promise(r => setTimeout(r, ms))
