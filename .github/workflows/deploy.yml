@@ -8,37 +8,36 @@ on:
 
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: mimgv-frontend-deployment
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    name: Deploy to AWS EC2
-    runs-on: ubuntu-latest
+    name: Build and Deploy Frontend
+    runs-on: [self-hosted, linux, x64, mimgv-ec2]
+    timeout-minutes: 15
 
     steps:
       - name: Deploy frontend
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            set -e
+        run: |
+          set -e
 
-            cd /var/www/image-verification/image-verification-frontend
+          cd /var/www/image-verification/image-verification-frontend
 
-            echo "Pulling latest frontend code..."
-            git fetch origin main
-            git reset --hard origin/main
+          echo "Pulling latest frontend code..."
+          git fetch origin main
+          git reset --hard origin/main
 
-            echo "Installing dependencies..."
-            npm ci
+          echo "Installing dependencies..."
+          npm ci
 
-            echo "Building production frontend..."
-            npm run build
+          echo "Building production frontend..."
+          npm run build
 
-            test -f dist/index.html
+          test -f dist/index.html
 
-            echo "Frontend deployment completed successfully!"
+          echo "Frontend deployment completed successfully!"
