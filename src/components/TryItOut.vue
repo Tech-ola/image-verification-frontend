@@ -18,6 +18,7 @@ const barWidth = ref(0)
 const gaugeOffset = ref(440)
 const displayedPct = ref('0%')
 const stillWaiting = ref(false)
+
 const steps = [
   'Uploading images',
   'Detecting faces',
@@ -29,11 +30,23 @@ const steps = [
 const STEP_MS = 550
 
 const canGo = computed(() => files.value[0] && files.value[1])
-const gaugeColor = computed(() => result.value?.match ? 'var(--ok)' : 'var(--bad)')
+
+const resultKind = computed(() => result.value?.kind || 'ok')
+
+const gaugeColor = computed(() => {
+  if (resultKind.value !== 'ok') return 'var(--bad)'
+  return result.value?.match ? 'var(--ok)' : 'var(--bad)'
+})
 
 function setFile(i, f) {
-  if (!f || !f.type.startsWith('image/')) return toast('Please choose an image file')
-  if (f.size > 10485760) return toast('Image must be under 10MB')
+  if (!f || !f.type.startsWith('image/')) {
+    toast('Please choose an image file')
+    return
+  }
+  if (f.size > 10485760) {
+    toast('Image must be under 10MB')
+    return
+  }
   if (previewUrls.value[i]) URL.revokeObjectURL(previewUrls.value[i])
   files.value[i] = f
   previewUrls.value[i] = URL.createObjectURL(f)
@@ -81,68 +94,81 @@ async function start() {
   const rqPromise = api('/demo/compare', { body: fd })
 
   let response = null
-  let failed = null
+  let failure = null
   rqPromise
     .then(r => { response = r })
-    .catch(e => { failed = e })
+    .catch(e => { failure = e })
 
   for (let i = 0; i < steps.length; i++) {
     stepStates.value[i] = 'act'
-    // Progress bar advances to the START of the current step
     barWidth.value = (i / steps.length) * 100
-
-    const stepStart = Date.now()
 
     await sleep(STEP_MS)
 
     if (i === steps.length - 1) {
-      if (!response && !failed) {
+      if (!response && !failure) {
         stillWaiting.value = true
-        barWidth.value = 95    
-        while (!response && !failed) {
-          await sleep(120)
-        }
+        barWidth.value = 95
+        while (!response && !failure) await sleep(120)
         stillWaiting.value = false
       }
-    } else {
-      if (response || failed) {
-        for (let j = i; j < steps.length; j++) stepStates.value[j] = 'done'
-        barWidth.value = 100
-        break
-      }
+    } else if (response || failure) {
+      for (let j = i; j < steps.length; j++) stepStates.value[j] = 'done'
+      barWidth.value = 100
+      break
     }
 
     stepStates.value[i] = 'done'
     barWidth.value = ((i + 1) / steps.length) * 100
-    void stepStart
   }
 
-  while (!response && !failed) await sleep(120)
+  while (!response && !failure) await sleep(120)
 
   scanning.value = [false, false]
-
-  if (failed) {
-    showFlow.value = false
-    return toast('Request failed, try again')
-  }
-
   barWidth.value = 100
   await sleep(180)
   showFlow.value = false
 
-  result.value = response
+  if (failure) {
+    const status = failure.status
+    const detail = String(failure.detail || failure.message || '')
+    const isNoFace = /no face|face.*detect/i.test(detail) || status === 422
+
+    if (isNoFace) {
+      result.value = {
+        kind: 'no_face',
+        message: detail || 'No face detected in the image.',
+      }
+      showResult.value = true
+      return
+    }
+
+    toast(detail || 'Request failed, please try again')
+    return
+  }
+
+  result.value = {
+    kind: 'ok',
+    match: response.match,
+    similarity: response.similarity,
+    threshold: response.threshold,
+    request_id: response.request_id,
+  }
   showResult.value = true
   gaugeOffset.value = 440
 
   await nextTick()
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    gaugeOffset.value = 440 * (1 - response.similarity / 100)
-  }))
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      gaugeOffset.value = 440 * (1 - response.similarity / 100)
+    })
+  )
 
   const t0 = performance.now()
   const anim = t => {
     const p = Math.min(1, (t - t0) / 1400)
-    displayedPct.value = (response.similarity * (1 - Math.pow(1 - p, 3))).toFixed(1) + '%'
+    displayedPct.value =
+      (response.similarity * (1 - Math.pow(1 - p, 3))).toFixed(1) + '%'
     if (p < 1) requestAnimationFrame(anim)
   }
   requestAnimationFrame(anim)
@@ -150,6 +176,7 @@ async function start() {
 
 function reset() {
   showResult.value = false
+  result.value = null
   clearFile(0)
   clearFile(1)
 }
@@ -164,7 +191,9 @@ onBeforeUnmount(() => {
     <div class="w">
       <h2>Try it out</h2>
       <p>Drop two photos, set how strict the match should be, and let the model decide.</p>
+
       <div class="card">
+        <!-- Upload pair -->
         <div class="pair">
           <label
             v-for="i in 2" :key="i"
@@ -187,8 +216,10 @@ onBeforeUnmount(() => {
             <img v-if="previewUrls[i-1]" :src="previewUrls[i-1]" alt="">
             <div v-if="scanning[i-1]" class="sl"></div>
             <div v-if="scanning[i-1]" class="dots">
-              <i v-for="(d, k) in dotPositions[i-1]" :key="k"
-                 :style="{ left: d.left, top: d.top, '--d': d.delay }"></i>
+              <i
+                v-for="(d, k) in dotPositions[i-1]" :key="k"
+                :style="{ left: d.left, top: d.top, '--d': d.delay }"
+              ></i>
             </div>
             <div v-if="!files[i-1]" class="hint">
               <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round">
@@ -199,6 +230,7 @@ onBeforeUnmount(() => {
           </label>
         </div>
 
+        <!-- Threshold + submit -->
         <div class="ctrl">
           <div class="sld">
             <label>Minimum similarity for a match <b>{{ threshold }}%</b></label>
@@ -212,6 +244,7 @@ onBeforeUnmount(() => {
           <button class="btn" :disabled="!canGo" @click="start">Try it out</button>
         </div>
 
+        <!-- Loading overlay -->
         <div class="ov" :class="{ on: showFlow }">
           <h3>Analyzing faces…</h3>
           <ul class="stp">
@@ -223,24 +256,48 @@ onBeforeUnmount(() => {
           <p v-if="stillWaiting" class="waiting-hint">Finishing up…</p>
         </div>
 
+        <!-- Result overlay -->
         <div class="ov" :class="{ on: showResult }">
-          <div class="th">
-            <img :src="previewUrls[0]" alt="">
-            <img :src="previewUrls[1]" alt="">
-          </div>
-          <div class="gg">
-            <svg width="170" height="170" viewBox="0 0 170 170">
-              <circle class="tr" cx="85" cy="85" r="70"/>
-              <circle class="fg" cx="85" cy="85" r="70"
-                      :style="{ strokeDashoffset: gaugeOffset, stroke: gaugeColor }"/>
-            </svg>
-            <div>{{ displayedPct }}</div>
-          </div>
-          <div class="vd" :class="result?.match ? 'ok' : 'bad'">
-            {{ result?.match ? '✓ It’s a match' : '✕ Different people' }}
-          </div>
-          <p>{{ result?.match ? 'Above' : 'Below' }} your {{ result?.threshold }}% threshold.</p>
-          <button class="btn gh" @click="reset">Compare again</button>
+          <!-- No face detected -->
+          <template v-if="resultKind === 'no_face'">
+            <div class="nf-icon" aria-hidden="true">
+              <svg viewBox="0 0 64 64" fill="none" stroke="currentColor"
+                   stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="32" cy="32" r="26" />
+                <path d="M22 26h.01M42 26h.01" />
+                <path d="M24 42c3-3 13-3 16 0" />
+                <path d="M8 8l48 48" stroke="var(--bad)" />
+              </svg>
+            </div>
+            <div class="vd bad">No face detected</div>
+            <p class="nf-msg">{{ result?.message }}</p>
+            <p class="nf-hint">
+              Make sure each photo shows a clearly visible face. Good lighting,
+              no heavy filters, and a front-facing angle work best.
+            </p>
+            <button class="btn gh" @click="reset">Try another pair</button>
+          </template>
+
+          <!-- Match / no-match -->
+          <template v-else>
+            <div class="th">
+              <img :src="previewUrls[0]" alt="">
+              <img :src="previewUrls[1]" alt="">
+            </div>
+            <div class="gg">
+              <svg width="170" height="170" viewBox="0 0 170 170">
+                <circle class="tr" cx="85" cy="85" r="70"/>
+                <circle class="fg" cx="85" cy="85" r="70"
+                        :style="{ strokeDashoffset: gaugeOffset, stroke: gaugeColor }"/>
+              </svg>
+              <div>{{ displayedPct }}</div>
+            </div>
+            <div class="vd" :class="result?.match ? 'ok' : 'bad'">
+              {{ result?.match ? '✓ It’s a match' : '✕ Different people' }}
+            </div>
+            <p>{{ result?.match ? 'Above' : 'Below' }} your {{ result?.threshold }}% threshold.</p>
+            <button class="btn gh" @click="reset">Compare again</button>
+          </template>
         </div>
       </div>
     </div>
@@ -250,12 +307,35 @@ onBeforeUnmount(() => {
 <style scoped>
 .waiting-hint {
   margin-top: 12px;
-  font-size: .85rem;
+  font-size: 0.85rem;
   color: var(--mu);
   animation: waitPulse 1.4s ease-in-out infinite;
 }
 @keyframes waitPulse {
-  0%, 100% { opacity: .5; }
+  0%, 100% { opacity: 0.5; }
   50%      { opacity: 1; }
+}
+
+.nf-icon {
+  width: 96px;
+  height: 96px;
+  color: var(--mu);
+  margin: 8px 0 4px;
+}
+.nf-icon svg { width: 100%; height: 100%; }
+
+.nf-msg {
+  font-size: 1rem;
+  color: var(--tx);
+  margin: 6px 0 8px;
+  font-weight: 500;
+}
+
+.nf-hint {
+  max-width: 380px;
+  margin: 0 auto 18px;
+  font-size: 0.85rem;
+  color: var(--mu);
+  line-height: 1.5;
 }
 </style>
