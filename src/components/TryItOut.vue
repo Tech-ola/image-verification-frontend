@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 import { api } from '../lib/api'
+import { setApiKey } from '../store'
 import { toast } from '../lib/toast'
 
 const files = ref([null, null])
@@ -18,6 +19,8 @@ const barWidth = ref(0)
 const gaugeOffset = ref(440)
 const displayedPct = ref('0%')
 const stillWaiting = ref(false)
+const userKey = ref('')
+const userKeyError = ref('')
 
 const steps = [
   'Uploading images',
@@ -30,9 +33,7 @@ const steps = [
 const STEP_MS = 550
 
 const canGo = computed(() => files.value[0] && files.value[1])
-
 const resultKind = computed(() => result.value?.kind || 'ok')
-
 const gaugeColor = computed(() => {
   if (resultKind.value !== 'ok') return 'var(--bad)'
   return result.value?.match ? 'var(--ok)' : 'var(--bad)'
@@ -74,25 +75,7 @@ function genDots() {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
-async function start() {
-  stepStates.value = steps.map(() => '')
-  barWidth.value = 0
-  showResult.value = false
-  result.value = null
-  stillWaiting.value = false
-  scanning.value = [true, true]
-  dotPositions.value = [genDots(), genDots()]
-
-  await sleep(300)
-  showFlow.value = true
-
-  const fd = new FormData()
-  fd.append('image_a', files.value[0])
-  fd.append('image_b', files.value[1])
-  fd.append('threshold', threshold.value)
-
-  const rqPromise = api('/demo/compare', { body: fd })
-
+async function animateUntil(rqPromise) {
   let response = null
   let failure = null
   rqPromise
@@ -102,7 +85,6 @@ async function start() {
   for (let i = 0; i < steps.length; i++) {
     stepStates.value[i] = 'act'
     barWidth.value = (i / steps.length) * 100
-
     await sleep(STEP_MS)
 
     if (i === steps.length - 1) {
@@ -129,24 +111,66 @@ async function start() {
   await sleep(180)
   showFlow.value = false
 
+  return { response, failure }
+}
+
+async function start() {
+  userKeyError.value = ''
+  stepStates.value = steps.map(() => '')
+  barWidth.value = 0
+  showResult.value = false
+  result.value = null
+  stillWaiting.value = false
+  scanning.value = [true, true]
+  dotPositions.value = [genDots(), genDots()]
+
+  await sleep(300)
+  showFlow.value = true
+
+  const fd = new FormData()
+  fd.append('image_a', files.value[0])
+  fd.append('image_b', files.value[1])
+  fd.append('threshold', threshold.value)
+
+  const { response, failure } = await animateUntil(api('/demo/compare', { body: fd }))
+
   if (failure) {
-    const status = failure.status
-    const detail = String(failure.detail || failure.message || '')
-    const isNoFace = /no face|face.*detect/i.test(detail) || status === 422
-
-    if (isNoFace) {
-      result.value = {
-        kind: 'no_face',
-        message: detail || 'No face detected in the image.',
-      }
-      showResult.value = true
-      return
-    }
-
-    toast(detail || 'Request failed, please try again')
+    handleFailure(failure)
     return
   }
 
+  renderSuccess(response)
+}
+
+function handleFailure(failure) {
+  const status = failure.status
+  const detail = String(failure.detail || failure.message || '')
+
+  if (status === 429) {
+    result.value = {
+      kind: 'rate_limited',
+      message:
+        detail ||
+        'The public demo has hit its rate limit. Paste your API key below to keep comparing.',
+    }
+    showResult.value = true
+    return
+  }
+
+  const isNoFace = /no face|face.*detect/i.test(detail) || status === 422
+  if (isNoFace) {
+    result.value = {
+      kind: 'no_face',
+      message: detail || 'No face detected in the image.',
+    }
+    showResult.value = true
+    return
+  }
+
+  toast(detail || 'Request failed, please try again')
+}
+
+function renderSuccess(response) {
   result.value = {
     kind: 'ok',
     match: response.match,
@@ -157,7 +181,7 @@ async function start() {
   showResult.value = true
   gaugeOffset.value = 440
 
-  await nextTick()
+  nextTick()
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       gaugeOffset.value = 440 * (1 - response.similarity / 100)
@@ -174,9 +198,85 @@ async function start() {
   requestAnimationFrame(anim)
 }
 
+async function runWithUserKey() {
+  userKeyError.value = ''
+  const key = userKey.value.trim()
+
+  if (!key) {
+    userKeyError.value = 'Please paste your API key.'
+    return
+  }
+  if (key.length < 10) {
+    userKeyError.value = 'That key looks too short.'
+    return
+  }
+
+  setApiKey(key)
+
+  showResult.value = false
+  result.value = null
+  stepStates.value = steps.map(() => '')
+  barWidth.value = 0
+  stillWaiting.value = false
+  scanning.value = [true, true]
+  dotPositions.value = [genDots(), genDots()]
+
+  await sleep(200)
+  showFlow.value = true
+
+  const fd = new FormData()
+  fd.append('image_a', files.value[0])
+  fd.append('image_b', files.value[1])
+  fd.append('threshold', threshold.value)
+
+  const { response, failure } = await animateUntil(api('/compare', { body: fd }))
+
+  if (failure) {
+    const status = failure.status
+    const detail = String(failure.detail || failure.message || '')
+
+    if (status === 401) {
+      userKeyError.value = 'That key was rejected. Check it and try again.'
+      result.value = {
+        kind: 'rate_limited',
+        message: 'Your API key was rejected (401). Paste a valid key to continue.',
+      }
+      showResult.value = true
+      return
+    }
+
+    if (status === 429) {
+      userKeyError.value = 'Your key has hit its own rate limit. Try again later.'
+      result.value = {
+        kind: 'rate_limited',
+        message:
+          'Your API key has hit its own rate limit. Wait a moment and retry.',
+      }
+      showResult.value = true
+      return
+    }
+
+    const isNoFace = /no face|face.*detect/i.test(detail) || status === 422
+    if (isNoFace) {
+      result.value = {
+        kind: 'no_face',
+        message: detail || 'No face detected in the image.',
+      }
+      showResult.value = true
+      return
+    }
+
+    toast(detail || 'Request failed, please try again')
+    return
+  }
+
+  renderSuccess(response)
+}
+
 function reset() {
   showResult.value = false
   result.value = null
+  userKeyError.value = ''
   clearFile(0)
   clearFile(1)
 }
@@ -193,7 +293,6 @@ onBeforeUnmount(() => {
       <p>Drop two photos, set how strict the match should be, and let the model decide.</p>
 
       <div class="card">
-        <!-- Upload pair -->
         <div class="pair">
           <label
             v-for="i in 2" :key="i"
@@ -230,7 +329,6 @@ onBeforeUnmount(() => {
           </label>
         </div>
 
-        <!-- Threshold + submit -->
         <div class="ctrl">
           <div class="sld">
             <label>Minimum similarity for a match <b>{{ threshold }}%</b></label>
@@ -244,7 +342,6 @@ onBeforeUnmount(() => {
           <button class="btn" :disabled="!canGo" @click="start">Try it out</button>
         </div>
 
-        <!-- Loading overlay -->
         <div class="ov" :class="{ on: showFlow }">
           <h3>Analyzing faces…</h3>
           <ul class="stp">
@@ -256,9 +353,7 @@ onBeforeUnmount(() => {
           <p v-if="stillWaiting" class="waiting-hint">Finishing up…</p>
         </div>
 
-        <!-- Result overlay -->
         <div class="ov" :class="{ on: showResult }">
-          <!-- No face detected -->
           <template v-if="resultKind === 'no_face'">
             <div class="nf-icon" aria-hidden="true">
               <svg viewBox="0 0 64 64" fill="none" stroke="currentColor"
@@ -278,7 +373,41 @@ onBeforeUnmount(() => {
             <button class="btn gh" @click="reset">Try another pair</button>
           </template>
 
-          <!-- Match / no-match -->
+          <template v-else-if="resultKind === 'rate_limited'">
+            <div class="rl-icon" aria-hidden="true">🔒</div>
+            <div class="vd bad" style="font-size:1.25rem">Demo rate limit reached</div>
+            <p class="nf-msg">{{ result?.message }}</p>
+            <p class="nf-hint">
+              Paste your API key below and we’ll run this same comparison on
+              your own account. Your key is stored only in this browser.
+            </p>
+
+            <div class="key-form">
+              <input
+                v-model="userKey"
+                class="key-input"
+                type="password"
+                placeholder="vk_free_… or vk_live_…"
+                autocomplete="off"
+                spellcheck="false"
+                @keydown.enter="runWithUserKey"
+              >
+              <button class="btn" @click="runWithUserKey">Compare with my key</button>
+            </div>
+
+            <p v-if="userKeyError" class="key-error">{{ userKeyError }}</p>
+
+            <p class="key-meta">
+              Don’t have a key?
+              <a href="#pricing" style="color:var(--ac);font-weight:600">Get one free</a>
+              — takes 10 seconds.
+            </p>
+
+            <button class="btn gh" style="margin-top:14px" @click="reset">
+              Start over
+            </button>
+          </template>
+
           <template v-else>
             <div class="th">
               <img :src="previewUrls[0]" alt="">
@@ -332,10 +461,57 @@ onBeforeUnmount(() => {
 }
 
 .nf-hint {
-  max-width: 380px;
-  margin: 0 auto 18px;
+  max-width: 400px;
+  margin: 0 auto 16px;
   font-size: 0.85rem;
   color: var(--mu);
   line-height: 1.5;
+}
+
+.rl-icon {
+  font-size: 2.5rem;
+  line-height: 1;
+  margin-bottom: 6px;
+}
+
+.key-form {
+  display: flex;
+  gap: 10px;
+  max-width: 480px;
+  margin: 4px auto 6px;
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.key-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--ln);
+  background: var(--s2);
+  color: var(--tx);
+  font: inherit;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.85rem;
+}
+.key-input:focus { outline: 2px solid var(--ac); }
+
+.key-error {
+  color: var(--bad);
+  font-size: 0.82rem;
+  margin: 6px 0 0;
+}
+
+.key-meta {
+  font-size: 0.82rem;
+  color: var(--mu);
+  margin: 10px 0 0;
+}
+
+@media (max-width: 480px) {
+  .key-form { flex-direction: column; }
+  .key-input { flex: 1 1 auto; width: 100%; }
 }
 </style>
