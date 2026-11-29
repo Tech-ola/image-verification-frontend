@@ -45,7 +45,6 @@ onMounted(() => {
 
 <template>
   <header class="hero w" id="home">     
-    <span class="pill" data-a>● 99.6% accuracy on benchmark face datasets</span>
 
     <h1 data-a>Reliable face verification.<br><span class="gr">Built for real-world identity checks.</span></h1>
 

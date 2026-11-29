@@ -128,7 +128,7 @@ print(r.json())`,
               <tbody>
                 <tr>
                   <td>Free</td>
-                  <td>20 verifications</td>
+                  <td>10 verifications</td>
                   <td>5 / minute</td>
                   <td>₦0</td>
                 </tr>
