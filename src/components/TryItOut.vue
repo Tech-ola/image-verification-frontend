@@ -17,7 +17,7 @@ const stepStates = ref(['', '', '', '', ''])
 const barWidth = ref(0)
 const gaugeOffset = ref(440)
 const displayedPct = ref('0%')
-
+const stillWaiting = ref(false)
 const steps = [
   'Uploading images',
   'Detecting faces',
@@ -25,6 +25,8 @@ const steps = [
   'Comparing face embeddings',
   'Calculating similarity',
 ]
+
+const STEP_MS = 550
 
 const canGo = computed(() => files.value[0] && files.value[1])
 const gaugeColor = computed(() => result.value?.match ? 'var(--ok)' : 'var(--bad)')
@@ -62,8 +64,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 async function start() {
   stepStates.value = steps.map(() => '')
   barWidth.value = 0
+  showResult.value = false
+  result.value = null
+  stillWaiting.value = false
   scanning.value = [true, true]
   dotPositions.value = [genDots(), genDots()]
+
   await sleep(300)
   showFlow.value = true
 
@@ -72,39 +78,71 @@ async function start() {
   fd.append('image_b', files.value[1])
   fd.append('threshold', threshold.value)
 
-  const rq = api('/demo/compare', { body: fd })
-  rq.catch(() => {})
+  const rqPromise = api('/demo/compare', { body: fd })
+
+  let response = null
+  let failed = null
+  rqPromise
+    .then(r => { response = r })
+    .catch(e => { failed = e })
 
   for (let i = 0; i < steps.length; i++) {
     stepStates.value[i] = 'act'
-    barWidth.value = ((i + 1) / steps.length) * 100
-    await sleep(750)
+    // Progress bar advances to the START of the current step
+    barWidth.value = (i / steps.length) * 100
+
+    const stepStart = Date.now()
+
+    await sleep(STEP_MS)
+
+    if (i === steps.length - 1) {
+      if (!response && !failed) {
+        stillWaiting.value = true
+        barWidth.value = 95    
+        while (!response && !failed) {
+          await sleep(120)
+        }
+        stillWaiting.value = false
+      }
+    } else {
+      if (response || failed) {
+        for (let j = i; j < steps.length; j++) stepStates.value[j] = 'done'
+        barWidth.value = 100
+        break
+      }
+    }
+
     stepStates.value[i] = 'done'
+    barWidth.value = ((i + 1) / steps.length) * 100
+    void stepStart
   }
 
-  let r
-  try { r = await rq }
-  catch (e) {
+  while (!response && !failed) await sleep(120)
+
+  scanning.value = [false, false]
+
+  if (failed) {
     showFlow.value = false
-    scanning.value = [false, false]
     return toast('Request failed, try again')
   }
 
-  scanning.value = [false, false]
+  barWidth.value = 100
+  await sleep(180)
   showFlow.value = false
-  result.value = r
+
+  result.value = response
   showResult.value = true
   gaugeOffset.value = 440
 
   await nextTick()
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    gaugeOffset.value = 440 * (1 - r.similarity / 100)
+    gaugeOffset.value = 440 * (1 - response.similarity / 100)
   }))
 
   const t0 = performance.now()
   const anim = t => {
     const p = Math.min(1, (t - t0) / 1400)
-    displayedPct.value = (r.similarity * (1 - Math.pow(1 - p, 3))).toFixed(1) + '%'
+    displayedPct.value = (response.similarity * (1 - Math.pow(1 - p, 3))).toFixed(1) + '%'
     if (p < 1) requestAnimationFrame(anim)
   }
   requestAnimationFrame(anim)
@@ -182,6 +220,7 @@ onBeforeUnmount(() => {
             </li>
           </ul>
           <div class="bar"><div :style="{ width: barWidth + '%' }"></div></div>
+          <p v-if="stillWaiting" class="waiting-hint">Finishing up…</p>
         </div>
 
         <div class="ov" :class="{ on: showResult }">
@@ -207,3 +246,16 @@ onBeforeUnmount(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.waiting-hint {
+  margin-top: 12px;
+  font-size: .85rem;
+  color: var(--mu);
+  animation: waitPulse 1.4s ease-in-out infinite;
+}
+@keyframes waitPulse {
+  0%, 100% { opacity: .5; }
+  50%      { opacity: 1; }
+}
+</style>
