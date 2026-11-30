@@ -21,6 +21,16 @@ defineEmits(['open-modal'])
             <li>Community support</li>
           </ul>
           <button class="btn gh full" @click="$emit('open-modal', 'free')">Get free API key</button>
+
+          <a
+            class="malt"
+            href="https://buymeamalt.com/@olayinka"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="malt-emoji" aria-hidden="true">🍺</span>
+            <span>Buy me a malt</span>
+          </a>
         </div>
 
         <div class="pl hot">
@@ -38,7 +48,6 @@ defineEmits(['open-modal'])
           <button class="btn full" @click="$emit('open-modal', 'paid')">Start pay as you go</button>
         </div>
 
-        <!-- NEW: Contact support card -->
         <div class="pl">
           <h3>Contact support</h3>
           <div class="pc">Free<small> / all plans</small></div>
@@ -60,17 +69,33 @@ defineEmits(['open-modal'])
 </template>
 
 <style scoped>
-/* Three cards on wide screens, collapse gracefully */
 .pricing-3 {
   grid-template-columns: repeat(3, 1fr);
+}
+
+.malt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 0.82rem;
+  color: var(--mu);
+  text-decoration: none;
+  align-self: center;
+  transition: color 0.2s ease;
+}
+.malt:hover {
+  color: var(--tx);
+}
+.malt-emoji {
+  font-size: 0.95rem;
+  line-height: 1;
 }
 
 @media (max-width: 1020px) {
   .pricing-3 {
     grid-template-columns: 1fr 1fr;
   }
-
-  /* Let the third card span the row on mid-width screens */
   .pricing-3 > .pl:nth-child(3) {
     grid-column: 1 / -1;
   }
@@ -80,9 +105,12 @@ defineEmits(['open-modal'])
   .pricing-3 {
     grid-template-columns: 1fr;
   }
-
   .pricing-3 > .pl:nth-child(3) {
     grid-column: auto;
+  }
+  .malt {
+    margin-top: 12px;
+    font-size: 0.8rem;
   }
 }
 </style>
