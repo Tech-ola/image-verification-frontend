@@ -22,15 +22,6 @@ defineEmits(['open-modal'])
           </ul>
           <button class="btn gh full" @click="$emit('open-modal', 'free')">Get free API key</button>
 
-          <a
-            class="malt"
-            href="https://buymeamalt.com/@olayinka"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span class="malt-emoji" aria-hidden="true">🍺</span>
-            <span>Buy me a malt</span>
-          </a>
         </div>
 
         <div class="pl hot">
